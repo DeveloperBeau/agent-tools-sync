@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # claude-mem.sh — install/wire claude-mem (persistent cross-session memory,
-# github.com/thedotmack/claude-mem) into both Claude Code and Codex, and
-# manage its worker daemon alongside the caveman proxy.
+# github.com/thedotmack/claude-mem) into Claude Code, Codex, and Antigravity
+# CLI, and manage its worker daemon alongside the caveman proxy.
 #
 # Claude Code uses the same marketplace-add + plugin-install pattern as
 # ponytail.sh. Codex has no plugin marketplace support in claude-mem — it
@@ -33,6 +33,12 @@ claude_mem_codex_root() {
 
 claude_mem_codex_installed() {
   [ -n "$(claude_mem_codex_root)" ]
+}
+
+# claude_mem_agy_installed HOOKS_JSON_TEXT — 0 if Antigravity CLI's
+# hooks.json already includes a claude-mem hook entry or script path.
+claude_mem_agy_installed() {
+  printf '%s' "$1" | grep -qE '"claude-mem"|[/.]claude-mem([/"[:space:]]|$)'
 }
 
 # worker-service.cjs imports zod/v3. Codex copies local plugins without their
@@ -90,6 +96,21 @@ claude_mem_ensure_codex() {
   fi
 }
 
+claude_mem_ensure_agy() {
+  local hooks_file hooks_text
+  hooks_file="${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/config}/hooks.json"
+  hooks_text="$(cat "$hooks_file" 2>/dev/null)"
+  if claude_mem_agy_installed "$hooks_text"; then
+    skip "Antigravity CLI integration already installed"
+    return
+  fi
+  if run npx -y claude-mem install --ide antigravity --provider gemini; then
+    ok "Antigravity CLI integration installed"
+  else
+    warn "Antigravity CLI integration install failed"
+  fi
+}
+
 claude_mem_worker_script() {
   local script root
   script="$(python3 - "$HOME/.claude/plugins/installed_plugins.json" <<'PY'
@@ -112,8 +133,16 @@ raise SystemExit(1)
 PY
 )" && { printf '%s\n' "$script"; return 0; }
   root="$(claude_mem_codex_root)"
-  [ -n "$root" ] && [ -f "$root/scripts/worker-service.cjs" ] || return 1
-  printf '%s/scripts/worker-service.cjs\n' "$root"
+  if [ -n "$root" ] && [ -f "$root/scripts/worker-service.cjs" ]; then
+    printf '%s/scripts/worker-service.cjs\n' "$root"
+    return 0
+  fi
+  for script in \
+    "${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/config}/plugins/claude-mem/scripts/worker-service.cjs" \
+    "$HOME/.claude-mem/scripts/worker-service.cjs"; do
+    [ -f "$script" ] && { printf '%s\n' "$script"; return 0; }
+  done
+  return 1
 }
 
 claude_mem_worker_cli() {
@@ -196,9 +225,10 @@ setup_claude_mem() {
   section "claude-mem"
   have claude && claude_mem_ensure_claude
   have codex && claude_mem_ensure_codex
+  have agy && claude_mem_ensure_agy
   if pgrep -f "$CLAUDE_MEM_WORKER_PATTERN" >/dev/null 2>&1; then
     ok "worker already running"
   else
-    skip "worker not running — it starts itself on the next Claude Code session"
+    skip "worker not running — it starts itself on the next agent session"
   fi
 }

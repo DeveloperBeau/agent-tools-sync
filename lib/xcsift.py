@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Claude Code PreToolUse hook that pipes Xcode build output through xcsift.
+"""PreToolUse hook that pipes Xcode build output through xcsift.
 
-`xcsift.py hook` reads the hook payload on stdin. `xcsift.py install SETTINGS
-RTK_CONFIG` registers the hook and hands the build commands from rtk's hook to
-this one: both hooks run in parallel on the same command, so only one rewrite
-can win.
+`xcsift.py hook` (Claude Code) and `xcsift.py hook-agy` (Antigravity CLI) read
+the hook payload on stdin. `xcsift.py install SETTINGS RTK_CONFIG` and
+`xcsift.py install-agy HOOKS_JSON RTK_CONFIG` register the hook and hand the
+build commands from rtk's hook to this one: both hooks run on the same command,
+so only one rewrite should win.
 """
 
 import json
@@ -49,6 +50,21 @@ def hook():
     }}))
 
 
+def hook_agy():
+    payload = json.load(sys.stdin)
+    tool_call = payload.get("toolCall") if isinstance(payload, dict) else None
+    args = tool_call.get("args") if isinstance(tool_call, dict) else None
+    raw = args.get("CommandLine") if isinstance(args, dict) else None
+    command = isinstance(raw, str) and shutil.which("xcsift") and rewrite(raw.strip())
+    if not command:
+        print('{"decision": "allow"}')
+        return
+    print(json.dumps({
+        "decision": "allow",
+        "overwrite": {"CommandLine": command},
+    }))
+
+
 def write_atomic(path, content):
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as file:
@@ -72,6 +88,29 @@ def ensure_settings(path, command):
     if not ours:
         entries.append({"matcher": "Bash", "hooks": [{"type": "command", "command": command, "timeout": 5}]})
     write_atomic(path, json.dumps(settings, indent=2) + "\n")
+    return True
+
+
+def ensure_agy_hooks(path, command):
+    """Register or update the `ats-xcsift` PreToolUse entry. Return True if changed."""
+    if path.exists():
+        data = json.loads(path.read_text())
+        if not isinstance(data, dict):
+            raise SystemExit(f"{path}: hooks.json root must be a JSON object")
+    else:
+        data = {}
+    desired = {
+        "PreToolUse": [
+            {
+                "matcher": "run_command",
+                "hooks": [{"type": "command", "command": command, "timeout": 5}],
+            }
+        ]
+    }
+    if data.get("ats-xcsift") == desired:
+        return False
+    data["ats-xcsift"] = desired
+    write_atomic(path, json.dumps(data, indent=2) + "\n")
     return True
 
 
@@ -106,10 +145,24 @@ def install(settings, rtk_config):
         print("rtk hook now skips " + ", ".join(RTK_EXCLUDES))
 
 
+def install_agy(hooks_path, rtk_config):
+    command = "python3 " + shlex.quote(str(Path(__file__).resolve())) + " hook-agy"
+    if ensure_agy_hooks(Path(hooks_path), command):
+        print("Antigravity CLI hook registered")
+    if ensure_rtk_excludes(Path(rtk_config)):
+        print("rtk hook now skips " + ", ".join(RTK_EXCLUDES))
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["hook"]:
         hook()
+    elif sys.argv[1:2] == ["hook-agy"]:
+        hook_agy()
     elif sys.argv[1:2] == ["install"] and len(sys.argv) == 4:
         install(*sys.argv[2:])
+    elif sys.argv[1:2] == ["install-agy"] and len(sys.argv) == 4:
+        install_agy(*sys.argv[2:])
     else:
-        raise SystemExit("usage: xcsift.py hook | install SETTINGS RTK_CONFIG")
+        raise SystemExit(
+            "usage: xcsift.py hook | hook-agy | install SETTINGS RTK_CONFIG | install-agy HOOKS_JSON RTK_CONFIG"
+        )

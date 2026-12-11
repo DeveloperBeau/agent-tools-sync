@@ -10,6 +10,7 @@ mcp_user_config() {
         printf '%s/.claude.json\n' "$HOME"
       fi ;;
     codex) printf '%s/config.toml\n' "${CODEX_HOME:-$HOME/.codex}" ;;
+    agy) printf '%s/mcp_config.json\n' "${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/config}" ;;
   esac
 }
 
@@ -27,7 +28,7 @@ except FileNotFoundError:
 except (OSError, UnicodeError):
     raise SystemExit(2)
 try:
-    if agent == "claude":
+    if agent in ("claude", "agy"):
         data = json.loads(text)
         key = "mcpServers"
     else:
@@ -62,6 +63,13 @@ mcp_ensure() {
     else
       args+=("$name" -- "$@")
     fi
+  elif [ "$agent" = agy ]; then
+    args=(agy mcp add --type "$transport")
+    if [ "$transport" = http ]; then
+      args+=("$name" "$@")
+    else
+      args+=("$name" -- "$@")
+    fi
   else
     args=(codex mcp add "$name")
     if [ "$transport" = http ]; then args+=(--url "$@"); else args+=(-- "$@"); fi
@@ -75,7 +83,7 @@ mcp_ensure() {
 }
 
 mcp_setup_available() {
-  if ! have claude && ! have codex; then
+  if ! have claude && ! have codex && ! have agy; then
     skip "no installed agents — MCP setup skipped"
     return 1
   fi

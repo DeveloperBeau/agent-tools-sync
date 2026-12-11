@@ -92,6 +92,7 @@ CLAUDE
     case "$1" in
       claude) [ "${SKILLOPT_TEST_CLAUDE:-1}" = 1 ] ;;
       codex) [ "${SKILLOPT_TEST_CODEX:-1}" = 1 ] ;;
+      agy) [ "${SKILLOPT_TEST_AGY:-1}" = 1 ] ;;
       *) command -v "$1" >/dev/null 2>&1 ;;
     esac
   }
@@ -101,20 +102,23 @@ skillopt_initial_and_rerun() (
   skillopt_fixture
   setup_skillopt >/dev/null || return 1
   local skill="$HOME/.agents/skills/skillopt-sleep/SKILL.md"
+  local agy_skill="$HOME/.gemini/config/skills/skillopt-sleep/SKILL.md"
   [ -f "$HOME/.local/share/skillopt/fork.txt" ] || return 1
   [ -s "$skill" ] || return 1
+  [ -s "$agy_skill" ] || return 1
   grep -q 'claude plugin install skillopt-sleep@skillopt-sleep --scope user' "$SKILLOPT_TEST_ROOT/calls" || return 1
   setup_skillopt >/dev/null || return 1
   ! grep -q 'claude plugin marketplace update skillopt-sleep' "$SKILLOPT_TEST_ROOT/calls" || return 1
   grep -q 'claude plugin update skillopt-sleep@skillopt-sleep --scope user' "$SKILLOPT_TEST_ROOT/calls" || return 1
   [ "$(find "$(dirname "$skill")" -name 'SKILL.md.backup-*' | wc -l | tr -d ' ')" = 0 ] || return 1
+  [ "$(find "$(dirname "$agy_skill")" -name 'SKILL.md.backup-*' | wc -l | tr -d ' ')" = 0 ] || return 1
   [ "$(grep -c '^git clone ' "$SKILLOPT_TEST_ROOT/calls")" = 1 ]
 )
-check 'SkillOpt installs both agents and refreshes idempotently' skillopt_initial_and_rerun
+check 'SkillOpt installs all agents and refreshes idempotently' skillopt_initial_and_rerun
 
 skillopt_optional_agents() (
   skillopt_fixture
-  SKILLOPT_TEST_CLAUDE="$1" SKILLOPT_TEST_CODEX="$2"
+  SKILLOPT_TEST_CLAUDE="$1" SKILLOPT_TEST_CODEX="$2" SKILLOPT_TEST_AGY="$3"
   setup_skillopt >/dev/null || return 1
   if [ "$1" = 1 ]; then
     grep -q '^claude plugin install ' "$SKILLOPT_TEST_ROOT/calls" || return 1
@@ -126,11 +130,17 @@ skillopt_optional_agents() (
   else
     [ ! -e "$HOME/.agents" ] || return 1
   fi
-  if [ "$1$2" = 00 ]; then [ ! -e "$SKILLOPT_TEST_ROOT/calls" ]; fi
+  if [ "$3" = 1 ]; then
+    [ -f "$HOME/.gemini/config/skills/skillopt-sleep/SKILL.md" ] || return 1
+  else
+    [ ! -e "$HOME/.gemini" ] || return 1
+  fi
+  if [ "$1$2$3" = 000 ]; then [ ! -e "$SKILLOPT_TEST_ROOT/calls" ]; fi
 )
-check 'SkillOpt supports Claude-only machines' skillopt_optional_agents 1 0
-check 'SkillOpt supports Codex-only machines' skillopt_optional_agents 0 1
-check 'SkillOpt skips machines with neither agent' skillopt_optional_agents 0 0
+check 'SkillOpt supports Claude-only machines' skillopt_optional_agents 1 0 0
+check 'SkillOpt supports Codex-only machines' skillopt_optional_agents 0 1 0
+check 'SkillOpt supports Antigravity CLI-only machines' skillopt_optional_agents 0 0 1
+check 'SkillOpt skips machines with no supported agents' skillopt_optional_agents 0 0 0
 
 skillopt_paths_and_preservation() (
   skillopt_fixture

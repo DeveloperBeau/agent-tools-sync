@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# rtk.sh — install/update rtk, wire its shell-output hook into Claude Code
-# and its AGENTS.md/RTK.md routing into Codex.
+# rtk.sh — install/update rtk, wire its shell-output hook into Claude Code and
+# Antigravity CLI, and its AGENTS.md/RTK.md routing into Codex.
 
 RTK_INSTALL_URL="https://raw.githubusercontent.com/rtk-ai/rtk/refs/heads/master/install.sh"
 
@@ -73,10 +73,25 @@ rtk_ensure_codex() {
   fi
 }
 
+rtk_ensure_agy() {
+  have python3 || { warn "python3 required to install Antigravity CLI rtk hook"; return 1; }
+  local hooks_file="${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/config}/hooks.json" out
+  if out="$(python3 "$SCRIPT_DIR/lib/rtk_agy.py" install "$hooks_file" 2>&1)"; then
+    if [ -n "$out" ]; then
+      while IFS= read -r line; do ok "$line"; done <<<"$out"
+    else
+      skip "Antigravity CLI hook already installed"
+    fi
+  else
+    warn "Antigravity CLI hook install failed: $out"
+  fi
+}
+
 setup_rtk() {
   section "rtk"
   install_rtk
   have rtk || { warn "rtk not on PATH after install — skipping rest"; return; }
   if have claude; then rtk_ensure_claude; fi
   if have codex; then rtk_ensure_codex; fi
+  if have agy; then rtk_ensure_agy; fi
 }

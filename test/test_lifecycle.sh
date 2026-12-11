@@ -95,7 +95,7 @@ full_sync_start() (
   setup_ponytail() { :; }
   setup_evolver() { :; }
   setup_claude_mem() { :; }
-  setup_ship() { :; }
+  setup_slipway() { :; }
   setup_skillopt() { :; }
   setup_context7() { order="${order}7"; }
   setup_serena() { order="${order}N"; }

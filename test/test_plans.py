@@ -340,6 +340,97 @@ class PlansTests(unittest.TestCase):
         self.run_cli("install")
         self.assertEqual(base.read_text(), customized)
 
+    def test_agy_install_preserves_other_hooks_and_is_idempotent(self):
+        agy_dir = self.home / ".gemini/config"
+        agy_dir.mkdir(parents=True)
+        existing = {"ats-rtk": {"PreToolUse": [{"matcher": "run_command", "hooks": []}]}}
+        (agy_dir / "hooks.json").write_text(json.dumps(existing))
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT),
+                "install",
+                "--vault",
+                str(self.vault),
+                "--home",
+                str(self.home),
+                "--agents",
+                "agy",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        hooks_data = json.loads((agy_dir / "hooks.json").read_text())
+        self.assertEqual(hooks_data["ats-rtk"], existing["ats-rtk"])
+        plans = hooks_data["ats-plans"]
+        # SessionStart, PreInvocation, Stop must be flat lists; PostToolUse must be grouped.
+        self.assertEqual(plans["SessionStart"][0]["type"], "command")
+        self.assertEqual(plans["PreInvocation"][0]["type"], "command")
+        self.assertEqual(plans["Stop"][0]["type"], "command")
+        self.assertEqual(plans["PostToolUse"][0]["matcher"], "write_file|edit_file")
+        self.assertIn("--agent agy", plans["SessionStart"][0]["command"])
+        self.assertIn(str(self.vault), (agy_dir / "AGENTS.md").read_text())
+        before = ((agy_dir / "hooks.json").read_bytes(), (agy_dir / "AGENTS.md").read_bytes())
+        again = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT),
+                "install",
+                "--vault",
+                str(self.vault),
+                "--home",
+                str(self.home),
+                "--agents",
+                "agy",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual(((agy_dir / "hooks.json").read_bytes(), (agy_dir / "AGENTS.md").read_bytes()), before)
+
+    def test_agy_hooks_follow_protojson_contract_and_debounce_pre_invocation(self):
+        self.run_cli("install")
+        start = self.run_cli(
+            "hook",
+            {"hookEventName": "SessionStart", "cwd": str(self.project), "conversationId": "c1"},
+            "--agent",
+            "agy",
+        )
+        msg = start["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn(str(self.vault / "Example"), msg)
+        self.assertNotIn("hookSpecificOutput", start)
+
+        first_call = self.run_cli(
+            "hook",
+            {"hookEventName": "PreInvocation", "cwd": str(self.project), "invocationNum": 0},
+            "--agent",
+            "agy",
+        )
+        self.assertIn("injectSteps", first_call)
+        follow_up = self.run_cli(
+            "hook",
+            {"hookEventName": "PreInvocation", "cwd": str(self.project), "invocationNum": 1},
+            "--agent",
+            "agy",
+        )
+        self.assertEqual(follow_up, {})
+
+        note = self.vault / "Example" / "2026-12-12-agy-design.md"
+        note.write_text("# Agy design\n")
+        for event_name in ("PostToolUse", "Stop"):
+            out = self.run_cli(
+                "hook",
+                {"hookEventName": event_name, "cwd": str(self.project)},
+                "--agent",
+                "agy",
+            )
+            self.assertEqual(out, {})
+        self.assertIn("2026-12-12-agy-design", (self.vault / "Example/_Plans.md").read_text())
+
 
 if __name__ == "__main__":
     unittest.main()

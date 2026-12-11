@@ -61,6 +61,16 @@ mutant lib/ponytail.sh test/test_ponytail.sh \
   'insection && /enabled[ \t]*=[ \t]*true/ { found=1 }' \
   'insection && /enabled[ \t]*=[ \t]*(true|false)/ { found=1 }'
 
+mutant lib/ponytail.sh test/test_ponytail.sh \
+  "agy_installed: loosen JSON key match to bare substring" \
+  'grep -qE '\''"(name|id)"[[:space:]]*:[[:space:]]*"ponytail"'\''' \
+  "grep -q 'ponytail'"
+
+mutant lib/claude-mem.sh test/test_claude-mem.sh \
+  "agy_installed: loosen key/path match to bare substring" \
+  "grep -qE '\"claude-mem\"|[/.]claude-mem([/\"[:space:]]|\$)'" \
+  "grep -q 'claude-mem'"
+
 mutant lib/common.sh test/test_ponytail.sh \
   "already_added_error: search for a phrase that never appears" \
   "grep -qi 'already added'" \

@@ -18,7 +18,7 @@ with (root / "calls.jsonl").open("a") as stream:
     stream.write(json.dumps([name, *args]) + "\n")
 if os.environ.get("ATS_TEST_FAIL") == name + ":" + " ".join(args[:2]):
     sys.exit(1)
-if name in ("claude", "codex"):
+if name in ("claude", "codex", "agy"):
     if args[:2] != ["mcp", "add"]:
         sys.exit("Setup must not probe or launch MCP servers")
     if name == "claude":
@@ -32,6 +32,19 @@ if name in ("claude", "codex"):
             assert args[1] == "--"
             entry = {"type": "stdio", "command": args[2], "args": args[3:]}
         path = root / "claude.json"
+        data = json.loads(path.read_text()) if path.exists() else {}
+        data.setdefault("mcpServers", {})[server] = entry
+        path.write_text(json.dumps(data))
+    elif name == "agy":
+        assert args[2] == "--type"
+        transport = args[3]
+        server = args[4]
+        if transport == "http":
+            entry = {"url": args[5]}
+        else:
+            assert transport == "stdio" and args[5] == "--"
+            entry = {"command": args[6], "args": args[7:]}
+        path = root / "agy.json"
         data = json.loads(path.read_text()) if path.exists() else {}
         data.setdefault("mcpServers", {})[server] = entry
         path.write_text(json.dumps(data))
@@ -77,12 +90,12 @@ class MCPSetupTests(unittest.TestCase):
         cli = self.root / "cli"
         cli.write_text(f"#!{sys.executable}\n" + CLI)
         cli.chmod(0o755)
-        for name in ("claude", "codex", "uv"):
+        for name in ("claude", "codex", "agy", "uv"):
             (self.bin / name).symlink_to(cli)
         self.env = dict(os.environ, ATS_TEST_ROOT=str(self.root),
                         SERENA_HOME=str(self.root / "serena-home"),
                         PATH=str(self.bin) + os.pathsep + os.environ["PATH"])
-        self.agents = "claude codex"
+        self.agents = "claude codex agy"
         self.missing = ""
 
     def setup(self, module, repetitions=1):
@@ -93,7 +106,7 @@ source "$SCRIPT_DIR/lib/common.sh"
 have() {
   case " $ATS_TEST_MISSING " in *" $1 "*) return 1 ;; esac
   case "$1" in
-    claude|codex) case " $ATS_TEST_AGENTS " in *" $1 "*) return 0 ;; *) return 1 ;; esac ;;
+    claude|codex|agy) case " $ATS_TEST_AGENTS " in *" $1 "*) return 0 ;; *) return 1 ;; esac ;;
     serena) [ -x "$ATS_TEST_ROOT/bin/serena" ] ;;
     *) command -v "$1" >/dev/null ;;
   esac
@@ -105,6 +118,7 @@ mcp_user_config() {
   case "$1" in
     claude) printf '%s/claude.json\n' "$ATS_TEST_ROOT" ;;
     codex) printf '%s/codex.toml\n' "$ATS_TEST_ROOT" ;;
+    agy) printf '%s/agy.json\n' "$ATS_TEST_ROOT" ;;
   esac
 }
 for ((attempt=0; attempt<$3; attempt++)); do "setup_$2"; done
@@ -121,20 +135,21 @@ for ((attempt=0; attempt<$3; attempt++)); do "setup_$2"; done
     def assert_ready(self, result):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_context7_registers_remote_mcp_for_both_agents_once(self):
+    def test_context7_registers_remote_mcp_for_all_agents_once(self):
         self.assert_ready(self.setup("context7", repetitions=2))
         self.assertEqual(self.calls(), [
             ["claude", "mcp", "add", "--scope", "user", "--transport", "http", "context7",
              "https://mcp.context7.com/mcp"],
             ["codex", "mcp", "add", "context7", "--url", "https://mcp.context7.com/mcp"],
+            ["agy", "mcp", "add", "--type", "http", "context7", "https://mcp.context7.com/mcp"],
         ])
 
     def test_context7_only_registers_installed_agents(self):
-        for agent in ("claude", "codex"):
+        for agent in ("claude", "codex", "agy"):
             with self.subTest(agent=agent):
                 self.agents = agent
                 self.assert_ready(self.setup("context7"))
-        self.assertEqual([call[0] for call in self.calls()], ["claude", "codex"])
+        self.assertEqual([call[0] for call in self.calls()], ["claude", "codex", "agy"])
 
     def test_no_agents_skips_dependency_checks_and_installation(self):
         self.agents = ""
@@ -146,25 +161,29 @@ for ((attempt=0; attempt<$3; attempt++)); do "setup_$2"; done
     def test_existing_custom_registrations_preserved_byte_for_byte(self):
         claude = '{"mcpServers":{"context7":{"url":"https://custom.invalid","headers":{"key":"secret"}}}}\n'
         codex = '[mcp_servers.context7]\ncommand = "custom"\nargs = ["--private"]\n'
+        agy = '{"mcpServers":{"context7":{"url":"https://custom-agy.invalid"}}}\n'
         (self.root / "claude.json").write_text(claude)
         (self.root / "codex.toml").write_text(codex)
+        (self.root / "agy.json").write_text(agy)
         self.assert_ready(self.setup("context7"))
         self.assertEqual((self.root / "claude.json").read_text(), claude)
         self.assertEqual((self.root / "codex.toml").read_text(), codex)
+        self.assertEqual((self.root / "agy.json").read_text(), agy)
         self.assertEqual(self.calls(), [])
 
     def test_invalid_registry_preserved_other_agent_still_registered(self):
         for bad_agent, path, value in (("claude", "claude.json", "{broken"),
-                                       ("codex", "codex.toml", "[broken")):
+                                       ("codex", "codex.toml", "[broken"),
+                                       ("agy", "agy.json", "{broken")):
             with self.subTest(agent=bad_agent):
-                for filename in ("claude.json", "codex.toml", "calls.jsonl"):
+                for filename in ("claude.json", "codex.toml", "agy.json", "calls.jsonl"):
                     (self.root / filename).unlink(missing_ok=True)
                 (self.root / path).write_text(value)
                 result = self.setup("context7")
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual((self.root / path).read_text(), value)
-                self.assertEqual(len(self.calls()), 1)
-                self.assertNotEqual(self.calls()[0][0], bad_agent)
+                self.assertEqual(len(self.calls()), 2)
+                self.assertNotIn(bad_agent, [call[0] for call in self.calls()])
 
     def test_invalid_registry_shape_cannot_trigger_registration(self):
         (self.root / "claude.json").write_text('{"mcpServers": []}')
@@ -201,6 +220,9 @@ for ((attempt=0; attempt<$3; attempt++)); do "setup_$2"; done
             ["codex", "mcp", "add", "serena", "--", runtime,
              "start-mcp-server", "--context", "codex", "--project-from-cwd",
              "--open-web-dashboard", "False"],
+            ["agy", "mcp", "add", "--type", "stdio", "serena", "--", runtime,
+             "start-mcp-server", "--context", "antigravity", "--project-from-cwd",
+             "--open-web-dashboard", "False"],
         ])
 
     def test_serena_upgrade_preserves_backend_and_registration(self):
@@ -210,6 +232,7 @@ for ((attempt=0; attempt<$3; attempt++)); do "setup_$2"; done
         (self.root / "calls.jsonl").unlink()
         claude = (self.root / "claude.json").read_bytes()
         codex = (self.root / "codex.toml").read_bytes()
+        agy = (self.root / "agy.json").read_bytes()
         self.assert_ready(self.setup("serena"))
         self.assertEqual(self.calls(), [["uv", "tool", "list"],
                                         ["uv", "tool", "upgrade", "serena-agent"],
@@ -217,6 +240,7 @@ for ((attempt=0; attempt<$3; attempt++)); do "setup_$2"; done
         self.assertEqual(config.read_text(), "language_backend: JetBrains\n")
         self.assertEqual((self.root / "claude.json").read_bytes(), claude)
         self.assertEqual((self.root / "codex.toml").read_bytes(), codex)
+        self.assertEqual((self.root / "agy.json").read_bytes(), agy)
 
     def test_serena_missing_uv_fails_without_registrations(self):
         self.missing = "uv"
@@ -230,7 +254,7 @@ for ((attempt=0; attempt<$3; attempt++)); do "setup_$2"; done
 
     def test_serena_upgrade_failure_preserves_existing_setup(self):
         self.assert_ready(self.setup("serena"))
-        paths = [self.root / "claude.json", self.root / "codex.toml",
+        paths = [self.root / "claude.json", self.root / "codex.toml", self.root / "agy.json",
                  Path(self.env["SERENA_HOME"]) / "serena_config.yml"]
         previous = [path.read_bytes() for path in paths]
         self.env["ATS_TEST_FAIL"] = "uv:tool upgrade"
@@ -247,7 +271,7 @@ for ((attempt=0; attempt<$3; attempt++)); do "setup_$2"; done
     def test_serena_init_failure_prevents_registration(self):
         self.env["ATS_TEST_FAIL"] = "serena:init"
         self.assertNotEqual(self.setup("serena").returncode, 0)
-        self.assertFalse(any(call[0] in ("claude", "codex") for call in self.calls()))
+        self.assertFalse(any(call[0] in ("claude", "codex", "agy") for call in self.calls()))
 
     def test_unmanaged_serena_preserved_and_used_without_uv(self):
         (self.bin / "serena").symlink_to(self.root / "cli")

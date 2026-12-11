@@ -72,6 +72,44 @@ codex_refresh_scoped() (
 )
 check "codex refresh: only ponytail marketplace upgraded" codex_refresh_scoped
 
+# --- agy_installed ------------------------------------------------------------
+check "agy_installed: JSON list with name ponytail" \
+  ponytail_agy_installed '[{"name":"ponytail","enabled":true}]'
+check "agy_installed: JSON list with id ponytail" \
+  ponytail_agy_installed '[{"id": "ponytail"}]'
+check_fail "agy_installed: empty JSON list" \
+  ponytail_agy_installed '[]'
+check_fail "agy_installed: unrelated plugin" \
+  ponytail_agy_installed '[{"name":"other"}]'
+check_fail "agy_installed: near-miss plugin name" \
+  ponytail_agy_installed '[{"name":"ponytail-extra"}]'
+check_fail "agy_installed: prose mentioning ponytail" \
+  ponytail_agy_installed 'consider installing ponytail later'
+
+agy_install_and_refresh() (
+  local call_log
+  call_log="$(mktemp)"
+  with_timeout() { shift; "$@"; }
+  agy() {
+    printf 'agy %s\n' "$*" >>"$call_log"
+    if [ "$1 $2 $3" = "plugin list --json" ]; then
+      printf '%s\n' "$AGY_LIST"
+    else
+      printf '%s\n' "${AGY_INSTALL_OUT:-}"
+      return "${AGY_INSTALL_CODE:-0}"
+    fi
+  }
+  AGY_LIST='[]' ponytail_ensure_agy >/dev/null
+  AGY_LIST='[{"name":"ponytail"}]' AGY_INSTALL_OUT='Error: plugin already installed' AGY_INSTALL_CODE=1 \
+    ponytail_ensure_agy >"$call_log.out"
+  grep -q 'already installed' "$call_log.out" || { rm -f "$call_log" "$call_log.out"; return 1; }
+  grep -qx 'agy plugin install https://github.com/DietrichGebert/ponytail' "$call_log"
+  local ok_status=$?
+  rm -f "$call_log" "$call_log.out"
+  return "$ok_status"
+)
+check "agy ensure: installs from GitHub URL and handles already-installed" agy_install_and_refresh
+
 # --- already_added_error ------------------------------------------------------
 check "already_added_error: real codex error text" already_added_error \
   "Error: marketplace 'ponytail' is already added from a different source; remove it before adding this source"

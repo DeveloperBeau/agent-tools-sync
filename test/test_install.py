@@ -31,7 +31,12 @@ with tempfile.TemporaryDirectory() as directory:
   install)
     echo "brew $*" >> "$HOME/steps"
     if [ "$2" = --cask ]; then
-      [ "$3" = claude-code ] && name=claude || name=codex
+      case "$3" in
+        claude-code) name=claude ;;
+        codex) name=codex ;;
+        antigravity-cli) name=agy ;;
+        *) exit 1 ;;
+      esac
       printf '#!/bin/sh\\nexit 0\\n' > "$TEST_BIN/$name"
       chmod +x "$TEST_BIN/$name"
     elif [ "$2" = node ]; then
@@ -87,6 +92,9 @@ esac
         if b"Install Codex? [y/N]" in output and "codex" not in answered:
             os.write(terminal, b"n\n")
             answered.add("codex")
+        if b"Install Antigravity CLI? [y/N]" in output and "agy" not in answered:
+            os.write(terminal, b"y\n")
+            answered.add("agy")
         if b"in ~/.zshrc? [Y/n]" in output and "path" not in answered:
             os.write(terminal, b"\n")
             answered.add("path")
@@ -98,6 +106,7 @@ esac
     assert b"ATS_RAN" in output
     assert "brew install --cask claude-code" in (home / "steps").read_text()
     assert "brew install --cask codex" not in (home / "steps").read_text()
+    assert "brew install --cask antigravity-cli" in (home / "steps").read_text()
     assert (home / ".local/bin/agent-tools-sync").is_symlink()
     assert (home / ".local/bin/ats").is_symlink()
     assert 'export PATH="$HOME/.local/bin:$PATH"' in (home / ".zshrc").read_text()

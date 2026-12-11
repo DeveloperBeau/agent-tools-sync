@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# xcsift.sh — install/update xcsift and pipe Claude Code's xcodebuild and
-# swift build/test output through it (lib/xcsift.py). macOS + Xcode only.
+# xcsift.sh — install/update xcsift and pipe Claude Code and Antigravity CLI
+# xcodebuild and swift build/test output through it (lib/xcsift.py). macOS + Xcode only.
 
 XCSIFT_RTK_CONFIG="$HOME/Library/Application Support/rtk/config.toml"
 
@@ -15,16 +15,31 @@ setup_xcsift() {
   else
     skip "already up to date"
   fi
-  have claude || return 0
-  local out
-  if out="$(python3 "$SCRIPT_DIR/lib/xcsift.py" install "$HOME/.claude/settings.json" "$XCSIFT_RTK_CONFIG" 2>&1)"; then
-    if [ -n "$out" ]; then
-      while IFS= read -r line; do ok "$line"; done <<<"$out"
+  local out failed=0
+  if have claude; then
+    if out="$(python3 "$SCRIPT_DIR/lib/xcsift.py" install "$HOME/.claude/settings.json" "$XCSIFT_RTK_CONFIG" 2>&1)"; then
+      if [ -n "$out" ]; then
+        while IFS= read -r line; do ok "$line"; done <<<"$out"
+      else
+        skip "Claude Code hook already installed"
+      fi
     else
-      skip "Claude Code hook already installed"
+      warn "Claude Code hook install failed: $out"
+      failed=1
     fi
-  else
-    warn "Claude Code hook install failed: $out"
-    return 1
   fi
+  if have agy; then
+    local agy_hooks="${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/config}/hooks.json"
+    if out="$(python3 "$SCRIPT_DIR/lib/xcsift.py" install-agy "$agy_hooks" "$XCSIFT_RTK_CONFIG" 2>&1)"; then
+      if [ -n "$out" ]; then
+        while IFS= read -r line; do ok "$line"; done <<<"$out"
+      else
+        skip "Antigravity CLI hook already installed"
+      fi
+    else
+      warn "Antigravity CLI hook install failed: $out"
+      failed=1
+    fi
+  fi
+  return "$failed"
 }

@@ -6,6 +6,7 @@
 
 GREPAI_QWEN=qwen3-embedding:8b
 GREPAI_NOMIC=nomic-embed-text
+GREPAI_OPT_OUT=none
 
 # Chosen model, its dimensions, and whether the user actually picked it.
 # Lives beside ATS's other state (the stop marker) in the caveman home.
@@ -15,6 +16,22 @@ grepai_dimensions() { case "$1" in "$GREPAI_QWEN") echo 4096 ;; *) echo 768 ;; e
 
 grepai_state_get() {
   sed -n "s/^$1=//p" "$(grepai_state_file)" 2>/dev/null | head -n1
+}
+
+grepai_disabled() {
+  [ "${ATS_GREPAI:-1}" = 0 ] || [ "$(grepai_state_get GREPAI_DISABLED)" = yes ]
+}
+
+grepai_disable() {
+  local file; file="$(grepai_state_file)"
+  mkdir -p "$(dirname "$file")" || return 1
+  printf 'GREPAI_DISABLED=yes\n' >"$file"
+}
+
+grepai_enable() {
+  if [ "$(grepai_state_get GREPAI_DISABLED)" = yes ]; then
+    rm -f "$(grepai_state_file)"
+  fi
 }
 
 # grepai_state_set MODEL ASKED — ASKED is yes when the user chose (or a
@@ -91,9 +108,9 @@ grepai_warm() {
   fi
 }
 
-# grepai_prompt — prints qwen3 or nomic. Reads fd 3 when install.sh opened
-# it, else the controlling terminal (ATS_TTY overrides, for tests). Returns 1
-# when there is no terminal.
+# grepai_prompt — prints qwen3, nomic, or none (opt out). Reads fd 3 when
+# install.sh opened it, else the controlling terminal (ATS_TTY overrides,
+# for tests). Returns 1 when there is no terminal.
 grepai_prompt() {
   local answer fd_ok=0 tty="${ATS_TTY:-/dev/tty}"
   { : <&3; } 2>/dev/null && fd_ok=1
@@ -106,15 +123,17 @@ grepai_prompt() {
     printf '     16 GB or more.\n'
     printf '  2) %s\n' "$GREPAI_NOMIC"
     printf '     About a 274 MB download, runs on any Mac, lower search quality.\n'
+    printf '  3) Skip grepai and Ollama (opt out on this Mac)\n'
   } >&2
   while :; do
-    printf 'Choice [1/2, default 1]: ' >&2
+    printf 'Choice [1/2/3, default 1]: ' >&2
     if [ "$fd_ok" -eq 1 ]; then IFS= read -r answer <&3 || return 1
     else IFS= read -r answer <"$tty" || return 1; fi
     case "$answer" in
       ''|1) echo "$GREPAI_QWEN"; return 0 ;;
       2) echo "$GREPAI_NOMIC"; return 0 ;;
-      *) printf 'Enter 1 or 2.\n' >&2 ;;
+      3) echo "$GREPAI_OPT_OUT"; return 0 ;;
+      *) printf 'Enter 1, 2, or 3.\n' >&2 ;;
     esac
   done
 }
@@ -153,16 +172,20 @@ grepai_pull() {
 grepai_model_present() { ollama list 2>/dev/null | grep -q "^$1[[:space:]:]"; }
 
 grepai_setup_model() {
-  local model asked
-  model="$(grepai_state_get GREPAI_MODEL)"
-  asked="$(grepai_state_get GREPAI_ASKED)"
+  local model="${1:-}" asked="${2:-}"
+  if [ -z "$model" ]; then
+    model="$(grepai_state_get GREPAI_MODEL)"
+    asked="$(grepai_state_get GREPAI_ASKED)"
+  fi
   if [ -z "$model" ] || [ "$asked" != yes ]; then
-    if model="$(grepai_prompt)"; then
-      asked=yes
-    else
-      model="${model:-$GREPAI_NOMIC}"
-      asked=no
-      skip "no terminal to ask; defaulting to $model (rerun ats in a terminal to choose)"
+    if [ -z "$model" ]; then
+      if model="$(grepai_prompt)"; then
+        asked=yes
+      else
+        model="${model:-$GREPAI_NOMIC}"
+        asked=no
+        skip "no terminal to ask; defaulting to $model (rerun ats in a terminal to choose)"
+      fi
     fi
   fi
   if ! grepai_pull "$model"; then
@@ -183,13 +206,33 @@ grepai_setup_model() {
 
 setup_grepai() {
   section "grepai"
+  if grepai_disabled; then
+    skip "opted out (run 'ats --yes-grepai' or unset ATS_GREPAI=0 to enable)"
+    return 0
+  fi
   have brew || { warn "brew required to install grepai"; return 1; }
-  local failed=0
+  local model asked failed=0
+  model="$(grepai_state_get GREPAI_MODEL)"
+  asked="$(grepai_state_get GREPAI_ASKED)"
+  if [ -z "$model" ] || [ "$asked" != yes ]; then
+    if model="$(grepai_prompt)"; then
+      asked=yes
+      if [ "$model" = "$GREPAI_OPT_OUT" ]; then
+        grepai_disable || { warn "could not record opt-out"; return 1; }
+        skip "opted out of grepai and Ollama (run 'ats --yes-grepai' to enable later)"
+        return 0
+      fi
+    else
+      model="${model:-$GREPAI_NOMIC}"
+      asked=no
+      skip "no terminal to ask; defaulting to $model (rerun ats in a terminal to choose)"
+    fi
+  fi
   brew_ensure grepai yoanbernabeu/tap/grepai || failed=1
   brew_ensure ollama ollama || failed=1
   if have ollama; then
     if grepai_ollama_service; then
-      grepai_setup_model || failed=1
+      grepai_setup_model "$model" "$asked" || failed=1
     else
       failed=1
     fi
@@ -197,6 +240,9 @@ setup_grepai() {
   grepai_exclude || failed=1
   if have claude && have grepai; then
     mcp_ensure claude grepai stdio grepai mcp-serve || failed=1
+  fi
+  if have agy && have grepai; then
+    mcp_ensure agy grepai stdio grepai mcp-serve || failed=1
   fi
   return "$failed"
 }

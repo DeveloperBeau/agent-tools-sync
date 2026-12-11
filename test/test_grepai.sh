@@ -55,6 +55,10 @@ STUB
 #!/usr/bin/env bash
 printf 'claude %s\n' "$*" >>"$LOG"
 STUB
+  cat >"$STUB/agy" <<'STUB'
+#!/usr/bin/env bash
+printf 'agy %s\n' "$*" >>"$LOG"
+STUB
   chmod +x "$STUB"/*
   PATH="$STUB:/usr/bin:/bin"; export PATH
   ATS_TTY=/nonexistent; export ATS_TTY
@@ -101,10 +105,39 @@ prompt_text_and_reprompt() (
   [[ "$err" == *"about 9 GB of memory held while Ollama runs."* ]] || return 1
   [[ "$err" == *"2) nomic-embed-text"* ]] || return 1
   [[ "$err" == *"About a 274 MB download, runs on any Mac, lower search quality."* ]] || return 1
-  [[ "$err" == *"Enter 1 or 2."* ]] || return 1
+  [[ "$err" == *"3) Skip grepai and Ollama (opt out on this Mac)"* ]] || return 1
+  [[ "$err" == *"Enter 1, 2, or 3."* ]] || return 1
   [ "$(state GREPAI_MODEL)" = nomic-embed-text ]
 )
 check "grepai: prompt text, reprompt on bad input, fd 3 honoured" prompt_text_and_reprompt
+
+opt_out_via_prompt() (
+  ANSWER=3; grepai_fixture
+  rm "$STUB/grepai" "$STUB/ollama"
+  out="$(setup_grepai 2>"$HOME/err" 3<&-)" || return 1
+  [[ "$out" == *"opted out of grepai and Ollama"* ]] \
+    && [ "$(state GREPAI_DISABLED)" = yes ] \
+    && [ ! -s "$LOG" ] && [ ! -e "$HOME/.config/git/ignore" ]
+)
+check "grepai: choosing option 3 opts out before installing brew formulae" opt_out_via_prompt
+
+opt_out_persists_and_reenables() (
+  ANSWER=2; grepai_fixture
+  grepai_disable || return 1
+  out="$(setup_grepai 2>"$HOME/err" 3<&-)" || return 1
+  [[ "$out" == *"opted out"* ]] && [ ! -s "$LOG" ] || return 1
+  grepai_enable || return 1
+  setup_grepai >/dev/null 2>&1 3<&- || return 1
+  grep -qx "ollama pull nomic-embed-text" "$LOG"
+)
+check "grepai: persistent opt-out skips setup and grepai_enable restores it" opt_out_persists_and_reenables
+
+opt_out_via_env() (
+  ANSWER=1; grepai_fixture
+  ATS_GREPAI=0 out="$(setup_grepai 2>"$HOME/err" 3<&-)" || return 1
+  [[ "$out" == *"opted out"* ]] && [ ! -s "$LOG" ] && [ ! -e "$STATE" ]
+)
+check "grepai: ATS_GREPAI=0 skips setup without touching state" opt_out_via_env
 
 remembered_choice_not_asked() (
   ANSWER=1; grepai_fixture
@@ -308,13 +341,16 @@ check "grepai: rerun adds .grepai/ only once" excludes_idempotent
 registers_mcp() (
   ANSWER=2; grepai_fixture
   setup_grepai >/dev/null 2>&1 3<&-
-  grep -qx "claude mcp add --scope user grepai -- grepai mcp-serve" "$LOG"
+  grep -qx "claude mcp add --scope user grepai -- grepai mcp-serve" "$LOG" \
+    && grep -qx "agy mcp add --type stdio grepai -- grepai mcp-serve" "$LOG"
 )
-check "grepai: registers the MCP server at user scope" registers_mcp
+check "grepai: registers the MCP server at user scope for Claude and Antigravity CLI" registers_mcp
 
 mcp_already_registered() (
   ANSWER=2; grepai_fixture
   printf '{"mcpServers":{"grepai":{"command":"grepai"}}}\n' >"$HOME/.claude.json"
+  mkdir -p "$HOME/.gemini/config"
+  printf '{"mcpServers":{"grepai":{"command":"grepai"}}}\n' >"$HOME/.gemini/config/mcp_config.json"
   out="$(setup_grepai 2>&1 3<&-)"
   ! grep -q 'mcp add' "$LOG" && [[ "$out" == *"grepai MCP already registered"* ]]
 )
@@ -322,11 +358,11 @@ check "grepai: already registered MCP server is preserved" mcp_already_registere
 
 no_claude() (
   ANSWER=2; grepai_fixture
-  rm "$STUB/claude"
+  rm "$STUB/claude" "$STUB/agy"
   setup_grepai >/dev/null 2>&1 3<&-
-  ! grep -q '^claude' "$LOG"
+  ! grep -qE '^(claude|agy)' "$LOG"
 )
-check "grepai: no claude, no MCP registration" no_claude
+check "grepai: no claude or agy, no MCP registration" no_claude
 
 no_brew() (
   grepai_fixture; rm "$STUB/brew"

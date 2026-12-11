@@ -14,8 +14,9 @@ setup_obsidian() {
   local agents=() vault
   have claude && agents+=(claude)
   have codex && agents+=(codex)
+  have agy && agents+=(agy)
   if [ "${#agents[@]}" -eq 0 ]; then
-    skip "Claude Code and Codex not installed"
+    skip "Claude Code, Codex, and Antigravity CLI not installed"
     return 0
   fi
   if ! have python3 || ! python3 -c 'import tomllib' >/dev/null 2>&1; then

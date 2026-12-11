@@ -12,8 +12,9 @@ selected_agents() (
   ATS_OBSIDIAN_PLANS=1
   have() {
     case "$1" in
-      claude) [ "$selected" = both ] ;;
-      codex) [ "$selected" = both ] || [ "$selected" = codex ] ;;
+      claude) [ "$selected" = all ] ;;
+      codex) [ "$selected" = all ] || [ "$selected" = codex ] ;;
+      agy) [ "$selected" = all ] || [ "$selected" = agy ] ;;
       python3) return 0 ;;
       *) return 1 ;;
     esac
@@ -23,7 +24,8 @@ selected_agents() (
   case "$selected" in
     none) [ -z "$called" ] ;;
     codex) [[ "$called" == *"--agents codex" ]] ;;
-    both) [[ "$called" == *"--vault /shared plans --agents claude codex" ]] ;;
+    agy) [[ "$called" == *"--agents agy" ]] ;;
+    all) [[ "$called" == *"--vault /shared plans --agents claude codex agy" ]] ;;
   esac
 )
 
@@ -46,5 +48,6 @@ check "disabled opt-in: no dependency checks or installation" skips_without_opt_
 check "invalid opt-in: no dependency checks or installation" skips_without_opt_in true
 check "no agents: shared plans integration skipped" selected_agents none
 check "Codex only: only Codex configured" selected_agents codex
-check "both agents: shared vault path preserved" selected_agents both
+check "Antigravity CLI only: only agy configured" selected_agents agy
+check "all agents: shared vault path preserved" selected_agents all
 report

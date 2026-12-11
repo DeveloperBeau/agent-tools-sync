@@ -119,6 +119,7 @@ main() {
 
   install_agent claude claude-code "Claude Code"
   install_agent codex codex "Codex"
+  install_agent agy antigravity-cli "Antigravity CLI"
 
   mkdir -p "$HOME/.local/bin" "$HOME/.local/share"
   if [ ! -e "$CHECKOUT" ]; then

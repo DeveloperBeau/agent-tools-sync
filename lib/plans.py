@@ -396,6 +396,19 @@ def hooks(data, command, agent):
     return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
 
 
+def agy_hooks(data, command):
+    if not isinstance(data, dict):
+        raise ValueError("Antigravity hooks.json root must be a JSON object")
+    handler = {"type": "command", "command": command, "timeout": 20}
+    data["ats-plans"] = {
+        "SessionStart": [handler],
+        "PreInvocation": [handler],
+        "PostToolUse": [{"matcher": "write_file|edit_file", "hooks": [handler]}],
+        "Stop": [handler],
+    }
+    return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+
+
 def link_native_claude(home, vault):
     native = home / ".claude/plans"
     destination = vault / "Inbox/Claude"
@@ -428,9 +441,6 @@ def link_native_claude(home, vault):
 def install(home, vault, agents):
     candidates = []
     for agent in agents:
-        directory = home / (".claude" if agent == "claude" else ".codex")
-        settings = directory / ("settings.json" if agent == "claude" else "hooks.json")
-        data = json.loads(settings.read_text()) if settings.exists() else {}
         command = shlex.join(
             [
                 sys.executable,
@@ -443,6 +453,17 @@ def install(home, vault, agents):
                 HOOK_MARKER,
             ]
         )
+        if agent == "agy":
+            directory = home / ".gemini/config"
+            settings = directory / "hooks.json"
+            data = json.loads(settings.read_text()) if settings.exists() else {}
+            candidates.append((settings, agy_hooks(data, command)))
+            instructions = directory / "AGENTS.md"
+            candidates.append((instructions, instruction_text(instructions, vault)))
+            continue
+        directory = home / (".claude" if agent == "claude" else ".codex")
+        settings = directory / ("settings.json" if agent == "claude" else "hooks.json")
+        data = json.loads(settings.read_text()) if settings.exists() else {}
         if agent == "claude":
             data.pop(
                 "plansDirectory", None
@@ -527,6 +548,35 @@ def capture(vault, folder, root, body, agent, event, status):
 
 
 def hook(vault, agent, event):
+    if agent == "agy":
+        name = event.get("hookEventName") or event.get("hook_event_name")
+        if not event.get("cwd"):
+            return {}
+        # Gate PreInvocation on the first model call of a turn so the same
+        # instructions are not re-injected after every tool call.
+        if name == "PreInvocation" and event.get("invocationNum", 0) != 0:
+            return {}
+        root = project_root(event["cwd"])
+        with vault_lock(vault):
+            folder = project_folder(vault, root)
+            if name in {"SessionStart", "PreInvocation"}:
+                index, _ = index_project(vault, folder, root)
+                index_home(vault)
+                context = (
+                    f"Canonical planning directory for this project: {folder}. "
+                    f"Store all plans, designs, specs, and decisions here, never in the code repo. "
+                    f"Read {index} and link relevant prior notes. "
+                    "Use YAML project/session/created/type/status properties."
+                )
+                return {
+                    "injectSteps": [
+                        {"systemMessage": {"systemMessage": context}}
+                    ]
+                }
+            if name in {"Stop", "PostToolUse"}:
+                index_project(vault, folder, root)
+                index_home(vault)
+        return {}
     name = event.get("hook_event_name")
     if not event.get("cwd"):
         return {}
@@ -585,9 +635,12 @@ def main():
     parser.add_argument("--vault", type=Path, required=True)
     parser.add_argument("--home", type=Path, default=Path.home())
     parser.add_argument(
-        "--agents", nargs="+", choices=["claude", "codex"], default=["claude", "codex"]
+        "--agents",
+        nargs="+",
+        choices=["claude", "codex", "agy"],
+        default=["claude", "codex"],
     )
-    parser.add_argument("--agent", choices=["claude", "codex"], default="codex")
+    parser.add_argument("--agent", choices=["claude", "codex", "agy"], default="codex")
     parser.add_argument(HOOK_MARKER, action="store_true")
     args = parser.parse_args()
     vault = args.vault.expanduser().resolve()
@@ -607,13 +660,17 @@ def main():
     except (OSError, ValueError, TimeoutError, TypeError) as error:
         if args.action == "hook":
             # Do not block a turn when the vault is unavailable; make lost capture visible.
-            print(
-                json.dumps(
-                    {
-                        "systemMessage": f"ATS plans hook could not save/index plans: {error}"
-                    }
+            if args.agent == "agy":
+                print(f"ATS plans hook could not save/index plans: {error}", file=sys.stderr)
+                print("{}")
+            else:
+                print(
+                    json.dumps(
+                        {
+                            "systemMessage": f"ATS plans hook could not save/index plans: {error}"
+                        }
+                    )
                 )
-            )
         else:
             print(str(error), file=sys.stderr)
             return 1

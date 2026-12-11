@@ -49,5 +49,7 @@ setup_serena() {
     --context claude-code --project-from-cwd --open-web-dashboard False || failed=1
   mcp_ensure codex serena stdio "$SERENA_RUNTIME" start-mcp-server \
     --context codex --project-from-cwd --open-web-dashboard False || failed=1
+  mcp_ensure agy serena stdio "$SERENA_RUNTIME" start-mcp-server \
+    --context antigravity --project-from-cwd --open-web-dashboard False || failed=1
   return "$failed"
 }

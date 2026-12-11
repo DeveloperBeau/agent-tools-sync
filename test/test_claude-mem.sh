@@ -43,6 +43,43 @@ HOME="$tmp_codex_home2" check "codex_installed: claude-mem-local cache dir prese
   claude_mem_codex_installed
 rm -rf "$tmp_codex_home2"
 
+# --- agy_installed ------------------------------------------------------------
+check "agy_installed: top-level claude-mem hook key" \
+  claude_mem_agy_installed '{"claude-mem":{"SessionStart":[{"type":"command","command":"node x"}]}}'
+check "agy_installed: .claude-mem hook path" \
+  claude_mem_agy_installed '{"memory":{"Stop":[{"command":"bun /Users/beau/.claude-mem/hooks/stop.js"}]}}'
+check_fail "agy_installed: empty hooks.json" \
+  claude_mem_agy_installed '{}'
+check_fail "agy_installed: near-miss hook name" \
+  claude_mem_agy_installed '{"claude-mem-experimental":{"Stop":[]}}'
+check_fail "agy_installed: prose mention without key or path" \
+  claude_mem_agy_installed 'note: install claude-mem later'
+
+agy_ensure_fixture() (
+  local HOME call_log out
+  HOME="$(mktemp -d)"
+  trap 'rm -rf "$HOME"' EXIT
+  call_log="$HOME/calls"
+  run() { printf '%s\n' "$*" >>"$call_log"; }
+  claude_mem_ensure_agy >/dev/null
+  grep -qx 'npx -y claude-mem install --ide antigravity --provider gemini' "$call_log" || return 1
+  mkdir -p "$HOME/.gemini/config"
+  printf '{"claude-mem":{"SessionStart":[]}}\n' >"$HOME/.gemini/config/hooks.json"
+  : >"$call_log"
+  out="$(claude_mem_ensure_agy)"
+  [ ! -s "$call_log" ] && [[ "$out" == *"already installed"* ]]
+)
+check 'agy ensure: installs with --ide antigravity --provider gemini and skips when present' agy_ensure_fixture
+
+worker_agy_fixture() (
+  HOME="$(mktemp -d)"
+  trap 'rm -rf "$HOME"' EXIT
+  mkdir -p "$HOME/.claude-mem/scripts"
+  touch "$HOME/.claude-mem/scripts/worker-service.cjs"
+  [ "$(claude_mem_worker_script)" = "$HOME/.claude-mem/scripts/worker-service.cjs" ]
+)
+check 'worker script falls back to ~/.claude-mem runtime for Antigravity-only machines' worker_agy_fixture
+
 # --- already_added_error (shared with ponytail, re-exercised here) ---------
 check "already_added_error: real error text" already_added_error \
   "Error: marketplace 'claude-mem' is already added from a different source"

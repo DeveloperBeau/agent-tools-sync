@@ -9,7 +9,14 @@ source "$HERE/../lib/caveman.sh"
 
 check_agent_selection() (
   local selected="$1" called=""
-  have() { [ "$1" != claude ] && { [ "$1" != codex ] || [ "$selected" = codex ]; }; }
+  have() {
+    case "$1" in
+      claude) return 1 ;;
+      codex) [ "$selected" = codex ] ;;
+      agy) [ "$selected" = agy ] ;;
+      *) return 0 ;;
+    esac
+  }
   install_rtk() { :; }
   install_evolver() { :; }
   install_caveman() { :; }
@@ -17,6 +24,7 @@ check_agent_selection() (
   pgrep() { return 1; }
   rtk_ensure_claude() { called="$called rtk-claude"; }
   rtk_ensure_codex() { called="$called rtk-codex"; }
+  rtk_ensure_agy() { called="$called rtk-agy"; }
   evolver_ensure_claude() { called="$called evolver-claude"; }
   evolver_ensure_codex() { called="$called evolver-codex"; }
   caveman_ensure_agent() { called="$called caveman-$2"; }
@@ -29,4 +37,6 @@ check_agent_selection() (
 check "no agents: no integrations configured" check_agent_selection none ""
 check "Codex only: only Codex integrations configured" check_agent_selection codex \
   " rtk-codex evolver-codex caveman-codex"
+check "Antigravity CLI only: only agy integrations configured" check_agent_selection agy \
+  " rtk-agy"
 report

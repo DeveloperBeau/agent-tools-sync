@@ -1,21 +1,21 @@
 # agent-tools-sync
 
-ATS installs and updates for the tools I use alongside [Claude Code](https://claude.com/claude-code) and [Codex CLI](https://github.com/openai/codex).
+ATS installs and updates for the tools I use alongside [Claude Code](https://claude.com/claude-code), [Codex CLI](https://github.com/openai/codex), and [Antigravity CLI](https://antigravity.google) (`agy`).
 
 Rerun ATS to check installed tools, apply updates, and refresh agent integrations.
 
 ## What it sets up
 
-- **caveman:** proxy on `:8787`, plus agent hooks, skills, and MCP recovery. Both agents use its native routes.
-- **rtk:** shell-output compression hook in both agents.
-- **xcsift:** when Xcode is installed, a Claude Code hook pipes `xcodebuild` and `swift build`/`swift test` through [xcsift](https://github.com/ldomaradzki/xcsift), after [Daniel Saidi's setup](https://danielsaidi.com/blog/2026/09/30/optimizing-claude-code-s-xcode-build-token-usage). ATS adds those commands to rtk's `exclude_commands` so the two hooks don't race to rewrite them.
+- **caveman:** proxy on `:8787`, plus agent hooks, skills, and MCP recovery for Claude Code and Codex. Both use its native routes.
+- **rtk:** shell-output compression hook in Claude Code and Antigravity CLI (`~/.gemini/config/hooks.json` via `rtk rewrite`), and `AGENTS.md`/`RTK.md` routing in Codex.
+- **xcsift:** when Xcode is installed, a `PreToolUse` hook in Claude Code and Antigravity CLI pipes `xcodebuild` and `swift build`/`swift test` through [xcsift](https://github.com/ldomaradzki/xcsift), after [Daniel Saidi's setup](https://danielsaidi.com/blog/2026/09/30/optimizing-claude-code-s-xcode-build-token-usage). ATS adds those commands to rtk's `exclude_commands` so the two hooks don't race to rewrite them.
 - **Search tools:** Homebrew `ripgrep`, `fd`, `sd` and `ast-grep`, installed or upgraded on each sync.
-- **grepai:** [semantic code search](https://github.com/yoanbernabeu/grepai) with local Ollama embeddings, registered as a user-scope MCP server in Claude Code. See [grepai](#grepai).
-- **ponytail:** lazy-coding plugin in both agents.
-- **Ship:** optional private plugin in both agents. ATS runs `ship-update` when installed or attempts installation through authenticated GitHub CLI. The Swift build names the `ship` product, so `ShipTestHelper` is not compiled. If access is unavailable, sync continues with the other tools.
-- **SkillOpt:** [Microsoft's skill optimizer](https://github.com/microsoft/SkillOpt), with the SkillOpt-Sleep plugin for Claude Code and skill for Codex CLI/Desktop. It runs on demand and stages learned changes for review.
-- **Context7:** [current library documentation](https://github.com/upstash/context7), registered as a remote HTTP MCP server for installed agents.
-- **Serena:** [semantic code navigation and editing](https://github.com/oraios/serena), installed through uv and registered as a local stdio MCP server for installed agents.
+- **grepai:** [semantic code search](https://github.com/yoanbernabeu/grepai) with local Ollama embeddings, registered as a user-scope MCP server in Claude Code and Antigravity CLI. See [grepai](#grepai).
+- **ponytail:** lazy-coding plugin in Claude Code, Codex, and Antigravity CLI.
+- **Slipway:** optional private plugin. ATS runs `slipway-update` when installed or attempts installation through authenticated GitHub CLI, passing `--host` for whichever supported hosts (Claude Code / Codex) are installed. The Swift build names the `slipway` product, so `SlipwayTestHelper` is not compiled. If access is unavailable, sync continues with the other tools.
+- **SkillOpt:** [Microsoft's skill optimizer](https://github.com/microsoft/SkillOpt), with the SkillOpt-Sleep plugin for Claude Code and skill for Codex CLI/Desktop and Antigravity CLI. It runs on demand and stages learned changes for review.
+- **Context7:** [current library documentation](https://github.com/upstash/context7), registered as a remote HTTP MCP server for installed agents (Claude Code, Codex, and Antigravity CLI).
+- **Serena:** [semantic code navigation and editing](https://github.com/oraios/serena), installed through uv and registered as a local stdio MCP server for installed agents (`claude-code`, `codex`, and `antigravity` contexts).
 - **Obsidian plans:** optional shared Markdown vault with plan capture and project indexes. Setup is off by default; enable it with `ATS_OBSIDIAN_PLANS=1`.
 
 Requests follow `agent → caveman (:8787) → provider`. ATS points Claude's `ANTHROPIC_BASE_URL` at `http://127.0.0.1:8787/w/claude` and Codex's `model_providers.caveman.base_url` at `http://127.0.0.1:8787/chatgpt`. These are Caveman's own routes, so `caveman enable` and `caveman doctor` keep working. ATS replaces any older `/compat/headroom` URL with the native route.
@@ -31,7 +31,7 @@ curl -fsSL https://raw.githubusercontent.com/DeveloperBeau/agent-tools-sync/main
 bash /tmp/agent-tools-sync-install.sh
 ```
 
-The wizard installs Homebrew, Git, Node.js, Python, uv, and Bun when missing. It asks separately whether to install Claude Code and Codex; both default to no. It then clones ATS into `~/.local/share/agent-tools-sync`, adds `agent-tools-sync` to `~/.local/bin`, and runs the sync. It also adds the short command `ats` unless that name is already taken (a command, alias or function), and then says so. It offers to add `~/.local/bin` to your `PATH` in `~/.zshrc` (zsh) or `~/.bash_profile` (bash), and prints the line for other shells. Open a new terminal before using the command. Agent sign-in happens in each agent's own CLI.
+The wizard installs Homebrew, Git, Node.js, Python, uv, and Bun when missing. It asks separately whether to install Claude Code, Codex, and Antigravity CLI; all three default to no. It then clones ATS into `~/.local/share/agent-tools-sync`, adds `agent-tools-sync` to `~/.local/bin`, and runs the sync. It also adds the short command `ats` unless that name is already taken (a command, alias or function), and then says so. It offers to add `~/.local/bin` to your `PATH` in `~/.zshrc` (zsh) or `~/.bash_profile` (bash), and prints the line for other shells. Open a new terminal before using the command. Agent sign-in happens in each agent's own CLI.
 
 For a manual checkout instead:
 
@@ -54,8 +54,10 @@ You can copy the directory to another machine and symlink the entry point. The s
 ```sh
 ats             # install/update tools and enabled integrations, Caveman proxy on
 ats --no-wrap   # same sync, no proxy, agents → provider (direct, Claude Remote Control works)
-ats kill           # stop the proxy and the memory worker
-ats start          # start the proxy and the memory worker, without full sync
+ats --no-grepai  # opt out of installing and configuring grepai and Ollama on this Mac (saved)
+ats --yes-grepai # re-enable grepai and Ollama after opting out
+ats kill        # stop the proxy and the memory worker
+ats start       # start the proxy and the memory worker, without full sync
 ```
 
 `ats` checks the Git checkout's upstream first. A clean checkout fast-forwards and restarts the updated script before integrations start. Offline, dirty, or diverged checkouts continue with their local version. Full sync starts the proxy after setup. `ats start` skips updates, starts Caveman, then starts the installed memory-worker runtime. An existing memory worker stays running, preserving its provider backoff.
@@ -109,12 +111,13 @@ For Codex learning runs, select `--source codex` and a Codex-visible
 
 ## grepai
 
-ATS installs `grepai` (from `yoanbernabeu/tap`) and `ollama` with Homebrew, runs Ollama from its own LaunchAgent (`au.com.beauayres.agent-tools-sync.ollama`, stopping the `brew services` one if registered) with `OLLAMA_KEEP_ALIVE=-1`, adds `.grepai/` to your global git excludes, and, when Claude Code is installed, runs `claude mcp add --scope user grepai -- grepai mcp-serve` unless `grepai` is already registered. The excludes file is whatever `core.excludesFile` points at; if none is set, ATS creates `~/.config/git/ignore` and sets the config. A repository's own `.gitignore` is never touched. ATS does not run `grepai init` or index any repository.
+ATS installs `grepai` (from `yoanbernabeu/tap`) and `ollama` with Homebrew, runs Ollama from its own LaunchAgent (`au.com.beauayres.agent-tools-sync.ollama`, stopping the `brew services` one if registered) with `OLLAMA_KEEP_ALIVE=-1`, adds `.grepai/` to your global git excludes, and registers `grepai mcp-serve` at user scope in Claude Code and Antigravity CLI unless `grepai` is already registered. The excludes file is whatever `core.excludesFile` points at; if none is set, ATS creates `~/.config/git/ignore` and sets the config. A repository's own `.gitignore` is never touched. ATS does not run `grepai init` or index any repository.
 
-The first sync that sets up grepai asks which embedding model to download:
+The first sync that sets up grepai asks which embedding model to download (before installing `grepai` or `ollama`):
 
 - `qwen3-embedding:8b` (recommended): best search quality, fast once loaded; about a 4.7 GB download, keeps about 9 GB of memory held while Ollama runs, best on Apple silicon with 16 GB or more.
 - `nomic-embed-text`: about a 274 MB download, runs on any Mac, lower search quality.
+- **Skip grepai and Ollama**: opt out on this Mac without installing either formula. You can also opt out with `ats --no-grepai` (saved across future plain `ats` runs; re-enable with `ats --yes-grepai`) or `ATS_GREPAI=0` (per-run or in your shell environment).
 
 The LaunchAgent exists because Ollama otherwise unloads the model after every request, and grepai sends no keep-alive: qwen3 took about 9 s per chunk that way, against 0.04 to 0.1 s with the model kept loaded. Homebrew regenerates its own service file on every start, so the environment can't be set there. After pulling, ATS sends one embed request to warm the model. Logs go to `~/Library/Logs/ollama.log`.
 
@@ -152,7 +155,7 @@ uv-managed installations on later syncs. Existing Serena executables outside
 that uv tool are preserved and used without replacement. Serena's configuration
 is initialized only when `serena_config.yml` is absent from `SERENA_HOME`
 (default `~/.serena`), preserving existing backend settings. ATS registers an
-absolute executable path, with `claude-code` or `codex` context and
+absolute executable path, with `claude-code`, `codex`, or `antigravity` context and
 `--project-from-cwd`. Automatic browser opening is disabled.
 
 Start a new agent session after registration. Serena finds the nearest ancestor
@@ -205,7 +208,7 @@ rewriting them. Indexes refresh at session start and after plan/turn completion;
 ordinary code repositories receive no generated planning files. Handwritten
 indexes are preserved and use a separate generated index when names conflict.
 
-Start new Claude and Codex sessions to load the configuration. Codex may request
+Start new Claude, Codex, and Antigravity CLI sessions to load the configuration. Codex may request
 its normal hook trust review. Hook failures surface a warning without blocking
 the conversation. Recovery copies of changed configuration files carry the
 `.ats-plans-backup` suffix.

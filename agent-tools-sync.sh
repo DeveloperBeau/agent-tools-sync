@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # agent-tools-sync — install / update / wire up the local agent-efficiency
-# toolkit (rtk, caveman, ponytail, optional Ship) for both agents.
+# toolkit (rtk, caveman, ponytail, optional Slipway) across installed agents.
 #
 # Safe to re-run any time: every step checks current state first and only
 # acts when something is actually missing or out of date.
@@ -48,8 +48,8 @@ source "$SCRIPT_DIR/lib/ponytail.sh"
 source "$SCRIPT_DIR/lib/evolver.sh"
 # shellcheck source=lib/claude-mem.sh
 source "$SCRIPT_DIR/lib/claude-mem.sh"
-# shellcheck source=lib/ship.sh
-source "$SCRIPT_DIR/lib/ship.sh"
+# shellcheck source=lib/slipway.sh
+source "$SCRIPT_DIR/lib/slipway.sh"
 # shellcheck source=lib/skillopt.sh
 source "$SCRIPT_DIR/lib/skillopt.sh"
 # shellcheck source=lib/mcp.sh
@@ -101,7 +101,7 @@ stop_unused_proxies() {
 }
 
 usage() {
-  echo "usage: agent-tools-sync [--no-wrap] | kill | start" >&2
+  echo "usage: agent-tools-sync [--no-wrap] [--no-grepai|--yes-grepai] | kill | start" >&2
   return 1
 }
 
@@ -111,16 +111,22 @@ main() {
     start) cmd_start; return ;;
   esac
 
-  local mode=full arg
+  local mode=full grepai_opt="" arg
   for arg in "$@"; do
     case "$arg" in
       --no-wrap) mode=direct ;;
+      --no-grepai) grepai_opt=disable ;;
+      --yes-grepai) grepai_opt=enable ;;
       *) usage; return ;;
     esac
   done
 
   proxy_resume || return 1
   ats_set_mode "$mode" || return 1
+  case "$grepai_opt" in
+    disable) grepai_disable || return 1 ;;
+    enable) grepai_enable || return 1 ;;
+  esac
   setup_rtk
   setup_xcsift
   setup_search_tools
@@ -129,7 +135,7 @@ main() {
   setup_ponytail
   setup_evolver
   setup_claude_mem
-  setup_ship
+  setup_slipway
   setup_skillopt
   setup_context7
   setup_serena
@@ -140,25 +146,29 @@ main() {
   bash "$SCRIPT_DIR/proxy-chain.sh" start || return 1
   section "done"
   case "$mode" in
-    full) echo "  caveman    → both agents' base URL, proxy on :8787, native routes" ;;
-    direct) echo "  proxies    → none; both agents call their provider directly (Claude Remote Control works)" ;;
+    full) echo "  caveman    → Claude Code and Codex base URL, proxy on :8787, native routes" ;;
+    direct) echo "  proxies    → none; Claude Code and Codex call their provider directly (Claude Remote Control works)" ;;
   esac
   [ "$mode" = full ] || echo "  Run plain 'ats' to restore the Caveman proxy."
-  echo "  rtk        → shell-output hook in both Claude Code and Codex"
-  echo "  xcsift     → compact xcodebuild/swift build output in Claude Code"
+  echo "  rtk        → shell-output hook in Claude Code and Antigravity CLI, routing in Codex"
+  echo "  xcsift     → compact xcodebuild/swift build output in Claude Code and Antigravity CLI"
   echo "  search     → ripgrep, fd, sd and ast-grep for fast code search and rewriting"
-  echo "  grepai     → semantic code search MCP in Claude Code, local Ollama embeddings"
-  echo "  ponytail   → plugin in both Claude Code and Codex"
-  echo "  evolver    → session hooks in both Claude Code and Codex"
-  echo "  claude-mem → cross-session memory plugin in both, worker daemon on its own port"
-  echo "  ship       → optional private plugin in both agents"
-  echo "  skillopt   → skill optimization CLI, Claude plugin, and Codex skill"
+  if grepai_disabled; then
+    echo "  grepai     → opted out (run 'ats --yes-grepai' to enable)"
+  else
+    echo "  grepai     → semantic code search MCP in Claude Code and Antigravity CLI, local Ollama embeddings"
+  fi
+  echo "  ponytail   → plugin in Claude Code, Codex, and Antigravity CLI"
+  echo "  evolver    → session hooks in Claude Code and Codex"
+  echo "  claude-mem → cross-session memory in Claude Code, Codex, and Antigravity CLI, worker daemon on its own port"
+  echo "  slipway    → optional private plugin"
+  echo "  skillopt   → skill optimization CLI, Claude plugin, and Codex/Antigravity CLI skill"
   echo "  context7   → remote documentation MCP for installed agents"
   echo "  serena     → project code navigation MCP for installed agents"
   if obsidian_enabled; then
-    echo "  plans      → shared Obsidian vault, automatic Claude and Codex plan capture"
+    echo "  plans      → shared Obsidian vault, automatic Claude, Codex, and Antigravity CLI plan integration"
   fi
-  echo "  Run 'claude' or 'codex' as usual. Restart open sessions after a mode change."
+  echo "  Run 'claude', 'codex', or 'agy' as usual. Restart open sessions after a mode change."
 }
 
 main "$@"

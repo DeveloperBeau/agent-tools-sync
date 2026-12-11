@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SkillOpt's shared engine, Claude Code plugin, and official Codex skill.
+# SkillOpt's shared engine, Claude Code plugin, and Codex / Antigravity CLI skills.
 # Installation does not harvest sessions, run optimization, schedule, or adopt.
 
 skillopt_checkout() {
@@ -100,9 +100,9 @@ PY
   fi
 }
 
-skillopt_ensure_codex() {
-  local repo="$1" interpreter="$2"
-  if python3 - "$repo" "$interpreter" "$HOME/.agents/skills/skillopt-sleep/SKILL.md" <<'PY'
+skillopt_install_skill() {
+  local repo="$1" interpreter="$2" target="$3" label="$4"
+  if python3 - "$repo" "$interpreter" "$target" <<'PY'
 import os, pathlib, shlex, shutil, sys, tempfile
 repo, interpreter, target = sys.argv[1:]
 target = pathlib.Path(target)
@@ -131,16 +131,24 @@ finally:
         os.unlink(temporary)
 PY
   then
-    ok "Codex SkillOpt skill ready"
+    ok "$label SkillOpt skill ready"
   else
-    warn "Codex SkillOpt skill install failed; continuing"
+    warn "$label SkillOpt skill install failed; continuing"
   fi
+}
+
+skillopt_ensure_codex() {
+  skillopt_install_skill "$1" "$2" "$HOME/.agents/skills/skillopt-sleep/SKILL.md" "Codex"
+}
+
+skillopt_ensure_agy() {
+  skillopt_install_skill "$1" "$2" "${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/config}/skills/skillopt-sleep/SKILL.md" "Antigravity CLI"
 }
 
 setup_skillopt() {
   section "skillopt"
-  if ! have claude && ! have codex; then
-    skip "Claude Code and Codex not installed"
+  if ! have claude && ! have codex && ! have agy; then
+    skip "Claude Code, Codex, and Antigravity CLI not installed"
     return 0
   fi
   if ! have git || ! have uv || ! have python3; then
@@ -166,5 +174,6 @@ setup_skillopt() {
   fi
   if have claude; then skillopt_ensure_claude "$repo"; fi
   if have codex; then skillopt_ensure_codex "$repo" "$tools_dir/skillopt/bin/python"; fi
+  if have agy; then skillopt_ensure_agy "$repo" "$tools_dir/skillopt/bin/python"; fi
   return 0
 }
