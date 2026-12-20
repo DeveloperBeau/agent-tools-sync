@@ -60,16 +60,49 @@ agy_ensure_fixture() (
   HOME="$(mktemp -d)"
   trap 'rm -rf "$HOME"' EXIT
   call_log="$HOME/calls"
-  run() { printf '%s\n' "$*" >>"$call_log"; }
+  run() {
+    [ ! -t 0 ] || return 98
+    printf '%s\n' "$*" >>"$call_log"
+  }
+  # Antigravity-only machine (no marketplace scripts yet): non-interactive install.
   claude_mem_ensure_agy >/dev/null
-  grep -qx 'npx -y claude-mem install --ide antigravity --provider gemini' "$call_log" || return 1
-  mkdir -p "$HOME/.gemini/config"
+  grep -qx 'npx -y claude-mem install --ide antigravity --provider claude --runtime worker' "$call_log" || return 1
+  # Machine with marketplace scripts already installed: direct antigravity-cli wire-up.
+  mkdir -p "$HOME/.claude/plugins/marketplaces/thedotmack/plugin/scripts"
+  touch "$HOME/.claude/plugins/marketplaces/thedotmack/plugin/scripts/worker-service.cjs" \
+        "$HOME/.claude/plugins/marketplaces/thedotmack/plugin/scripts/mcp-server.cjs"
+  : >"$call_log"
+  claude_mem_ensure_agy >/dev/null
+  grep -qx 'npx -y claude-mem antigravity-cli install' "$call_log" || return 1
+  # Native Antigravity plugin (v17+) skips even when hooks.json has no claude-mem entry.
+  mkdir -p "$HOME/.gemini/config/plugins/claude-mem"
+  printf '{"name":"claude-mem"}\n' >"$HOME/.gemini/config/plugins/claude-mem/plugin.json"
+  printf '{}\n' >"$HOME/.gemini/config/hooks.json"
+  : >"$call_log"
+  out="$(claude_mem_ensure_agy)"
+  [ ! -s "$call_log" ] && [[ "$out" == *"already installed"* ]] || return 1
+  # Legacy hooks.json entry also skips.
+  rm -rf "$HOME/.gemini/config/plugins/claude-mem"
   printf '{"claude-mem":{"SessionStart":[]}}\n' >"$HOME/.gemini/config/hooks.json"
   : >"$call_log"
   out="$(claude_mem_ensure_agy)"
   [ ! -s "$call_log" ] && [[ "$out" == *"already installed"* ]]
 )
-check 'agy ensure: installs with --ide antigravity --provider gemini and skips when present' agy_ensure_fixture
+check 'agy ensure: installs non-interactively and skips for native plugin or legacy hooks' agy_ensure_fixture
+
+codex_ensure_fixture() (
+  local HOME call_log
+  HOME="$(mktemp -d)"
+  trap 'rm -rf "$HOME"' EXIT
+  call_log="$HOME/calls"
+  run() {
+    [ ! -t 0 ] || return 98
+    printf '%s\n' "$*" >>"$call_log"
+  }
+  claude_mem_ensure_codex >/dev/null
+  grep -qx 'npx -y claude-mem install --ide codex-cli --provider claude --runtime worker' "$call_log"
+)
+check 'codex ensure: installs non-interactively with explicit runtime' codex_ensure_fixture
 
 worker_agy_fixture() (
   HOME="$(mktemp -d)"

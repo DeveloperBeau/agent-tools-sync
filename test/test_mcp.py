@@ -45,8 +45,13 @@ if name in ("claude", "codex", "agy"):
             assert transport == "stdio" and args[5] == "--"
             entry = {"command": args[6], "args": args[7:]}
         path = root / "agy.json"
-        data = json.loads(path.read_text()) if path.exists() else {}
-        data.setdefault("mcpServers", {})[server] = entry
+        raw = path.read_text().strip() if path.exists() else ""
+        data = json.loads(raw) if raw else {}
+        if not isinstance(data, dict):
+            data = {}
+        if not isinstance(data.get("mcpServers"), dict):
+            data["mcpServers"] = {}
+        data["mcpServers"][server] = entry
         path.write_text(json.dumps(data))
     else:
         server = args[2]
@@ -186,10 +191,28 @@ for ((attempt=0; attempt<$3; attempt++)); do "setup_$2"; done
                 self.assertNotIn(bad_agent, [call[0] for call in self.calls()])
 
     def test_invalid_registry_shape_cannot_trigger_registration(self):
-        (self.root / "claude.json").write_text('{"mcpServers": []}')
-        self.agents = "claude"
-        self.assertNotEqual(self.setup("context7").returncode, 0)
-        self.assertEqual(self.calls(), [])
+        for agent, filename in (("claude", "claude.json"), ("agy", "agy.json")):
+            with self.subTest(agent=agent):
+                (self.root / "calls.jsonl").unlink(missing_ok=True)
+                (self.root / filename).write_text('{"mcpServers": []}')
+                self.agents = agent
+                result = self.setup("context7")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("Codex needs Python 3.11+", result.stdout)
+                self.assertIn(filename, result.stdout)
+                self.assertEqual(self.calls(), [])
+
+    def test_agy_accepts_empty_and_null_registries(self):
+        self.agents = "agy"
+        for value in ("", "   \n", "null\n", '{"mcpServers": null}\n'):
+            with self.subTest(value=value):
+                (self.root / "calls.jsonl").unlink(missing_ok=True)
+                (self.root / "agy.json").write_text(value)
+                self.assert_ready(self.setup("context7"))
+                self.assertEqual(self.calls(), [
+                    ["agy", "mcp", "add", "--type", "http", "context7",
+                     "https://mcp.context7.com/mcp"],
+                ])
 
     def test_missing_python_does_not_claim_registration(self):
         self.missing = "python3"

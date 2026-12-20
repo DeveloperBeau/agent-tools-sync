@@ -85,11 +85,11 @@ claude_mem_ensure_codex() {
     fi
     return
   fi
-  # --provider claude: the installer refuses to guess a provider on a
-  # non-interactive stdin ("A provider must be explicit when stdin is not
-  # interactive") despite the README implying CI shells auto-skip that
-  # prompt. claude matches the Anthropic-based setup already in use.
-  if run npx claude-mem install --ide codex-cli --provider claude; then
+  # Redirect stdin from /dev/null so claude-mem runs non-interactively
+  # (process.stdin.isTTY=false), skipping its TUI/browser setup wizard, email
+  # opt-in, and overwrite/runtime/model prompts. --provider claude and
+  # --runtime worker keep both older and newer installers non-interactive.
+  if run npx -y claude-mem install --ide codex-cli --provider claude --runtime worker </dev/null; then
     ok "Codex integration installed"
   else
     warn "Codex integration install failed"
@@ -97,14 +97,24 @@ claude_mem_ensure_codex() {
 }
 
 claude_mem_ensure_agy() {
-  local hooks_file hooks_text
-  hooks_file="${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/config}/hooks.json"
+  local agy_dir hooks_file hooks_text marketplace_scripts
+  agy_dir="${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/config}"
+  hooks_file="$agy_dir/hooks.json"
   hooks_text="$(cat "$hooks_file" 2>/dev/null)"
-  if claude_mem_agy_installed "$hooks_text"; then
+  if [ -f "$agy_dir/plugins/claude-mem/plugin.json" ] || claude_mem_agy_installed "$hooks_text"; then
     skip "Antigravity CLI integration already installed"
     return
   fi
-  if run npx -y claude-mem install --ide antigravity --provider gemini; then
+  marketplace_scripts="$HOME/.claude/plugins/marketplaces/thedotmack/plugin/scripts"
+  if [ -f "$marketplace_scripts/worker-service.cjs" ] && [ -f "$marketplace_scripts/mcp-server.cjs" ]; then
+    if run npx -y claude-mem antigravity-cli install </dev/null; then
+      ok "Antigravity CLI integration installed"
+    else
+      warn "Antigravity CLI integration install failed"
+    fi
+    return
+  fi
+  if run npx -y claude-mem install --ide antigravity --provider claude --runtime worker </dev/null; then
     ok "Antigravity CLI integration installed"
   else
     warn "Antigravity CLI integration install failed"
@@ -138,6 +148,7 @@ PY
     return 0
   fi
   for script in \
+    "$HOME/.claude/plugins/marketplaces/thedotmack/plugin/scripts/worker-service.cjs" \
     "${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/config}/plugins/claude-mem/scripts/worker-service.cjs" \
     "$HOME/.claude-mem/scripts/worker-service.cjs"; do
     [ -f "$script" ] && { printf '%s\n' "$script"; return 0; }
