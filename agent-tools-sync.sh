@@ -131,7 +131,8 @@ main() {
   setup_xcsift
   setup_search_tools
   setup_grepai
-  ats_uses caveman && setup_caveman
+  local caveman_failed=0
+  if ats_uses caveman; then setup_caveman || caveman_failed=1; fi
   setup_ponytail
   setup_evolver
   setup_claude_mem
@@ -141,9 +142,13 @@ main() {
   setup_serena
   setup_obsidian
   section "proxy mode: $mode"
-  caveman_route_agents "$mode" || warn "agent routing incomplete; check the messages above"
+  caveman_route_agents "$mode" || caveman_failed=1
   proxy_control_run stop_unused_proxies || return 1
   bash "$SCRIPT_DIR/proxy-chain.sh" start || return 1
+  if [ "$caveman_failed" = 1 ]; then
+    warn "Caveman integration incomplete. Check the messages above."
+    return 1
+  fi
   section "done"
   case "$mode" in
     full) echo "  caveman    → Claude Code and Codex base URL, proxy on :8787, native routes" ;;

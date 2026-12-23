@@ -20,8 +20,19 @@ printf 'new\n' >"$tmp/source/version"
 git -C "$tmp/source" commit -qam update
 git -C "$tmp/source" push -q origin main
 
-updated() { ats_check_update "$tmp/work"; [ "$?" -eq 2 ]; }
+updated() {
+  ats_check_update "$tmp/work" > "$tmp/output"
+  [ "$?" -eq 2 ] || return 1
+  ATS_VERSION=9.9.9 ats_check_update "$tmp/work" >> "$tmp/output"
+}
+single_banner() {
+  [ "$(grep -c 'ats v' "$tmp/output")" = 1 ] &&
+    grep -q 'ats v9.9.9' "$tmp/output" &&
+    grep -q 'updated from origin/main' "$tmp/output" &&
+    ! grep -q 'already up to date' "$tmp/output"
+}
 check "fast-forward update detected" updated
+check "restart shows only the new version and update result" single_banner
 check "new content present" test "$(cat "$tmp/work/version")" = new
 check "current checkout reports ready" ats_check_update "$tmp/work"
 version_shown() { [[ "$(ats_check_update "$tmp/work")" == *"ats v$ATS_VERSION"* ]]; }

@@ -30,7 +30,7 @@ caveman_version_string() {
 CAVEMAN_CONFIG_FILE="$HOME/.caveman/caveman.yaml"
 CAVEMAN_CLAUDE_SETTINGS="$HOME/.claude/settings.json"
 CAVEMAN_CODEX_CONFIG="$HOME/.codex/config.toml"
-CAVEMAN_CODEX_HOOKS="$HOME/.codex/hooks.json"
+CAVEMAN_CODEX_HOOKS="${CODEX_HOME:-$HOME/.codex}/hooks.json"
 CAVEMAN_MANAGED_PROXY_BIN="$HOME/.caveman/bin/caveman-proxy"
 CAVEMAN_PROXY_LOG="$HOME/.caveman/proxy.log"
 CAVEMAN_PROXY_BIN="${CAVEMAN_PROXY_BIN:-$CAVEMAN_MANAGED_PROXY_BIN}"
@@ -51,16 +51,113 @@ install_caveman() {
   fi
 }
 
+# Caveman 5.1 rejects two old Codex hooks. Its repair can refuse a legacy Headroom provider.
+caveman_migrate_codex_hooks() {
+  case "$(caveman_version_string "$(caveman --version 2>/dev/null)")" in
+    5.1.*) ;;
+    *) return 1 ;;
+  esac
+  python3 - "$CAVEMAN_CODEX_HOOKS" <<'PYHOOK'
+import json, os, shlex, tempfile, sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+if not path.is_file() or path.is_symlink():
+    sys.exit(1)
+original = path.read_bytes()
+data = json.loads(original)
+hooks = data["hooks"]
+
+def obsolete(event, entry):
+    handlers = entry.get("hooks", [])
+    if len(handlers) != 1 or handlers[0].get("type") != "command":
+        return False
+    try:
+        args = shlex.split(handlers[0]["command"])
+    except ValueError:
+        return False
+    if event == "PreToolUse":
+        return len(args) == 2 and Path(args[0]).name == "caveman" and args[1] == "shrink-hook"
+    return (len(args) == 5 and Path(args[0]).name == "caveman-proxy"
+            and args[1:4] == ["native-hook", "codex", "--adapter"]
+            and Path(args[4]).name == "native-hook-fast.js")
+
+changed = False
+for event in ("PreToolUse", "PostToolUseFailure"):
+    groups = hooks.get(event, [])
+    kept = [entry for entry in groups if not obsolete(event, entry)]
+    if len(kept) != len(groups):
+        changed = True
+        if kept:
+            hooks[event] = kept
+        else:
+            del hooks[event]
+if not changed:
+    sys.exit(1)
+with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+    tmp.write((json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode())
+try:
+    if path.read_bytes() != original:
+        sys.exit("Codex hooks changed during repair.")
+    os.replace(tmp.name, path)
+finally:
+    Path(tmp.name).unlink(missing_ok=True)
+PYHOOK
+}
+
+# Caveman 5 reports a matrix in status. Doctor returns JSON even for a degraded integration.
+caveman_diagnose() {
+  local report
+  report="$(caveman doctor "$1" 2>/dev/null)" || :
+  python3 -c '
+import json, sys
+try:
+    report = json.load(sys.stdin)
+    print(report["state"])
+    if "/hooks" in (report.get("trust") or "") and not report["trust"].startswith("trusted in"):
+        print("/hooks")
+except (ValueError, TypeError, KeyError):
+    sys.exit(1)
+' <<< "$report"
+}
+
 caveman_ensure_agent() {
   local status_text="$1" agent="$2" label="$3"
-  if caveman_agent_installed "$status_text" "$agent"; then
+  local diagnosis state
+  diagnosis="$(caveman_diagnose "$agent")" || diagnosis="$(caveman_agent_state "$status_text" "$agent")"
+  state="${diagnosis%%$'\n'*}"
+  if [ "$state" = degraded ]; then
+    if [ "$agent" = codex ] && caveman_migrate_codex_hooks; then
+      diagnosis="$(caveman_diagnose "$agent")" || return 1
+      state="${diagnosis%%$'\n'*}"
+    fi
+    if [ "$state" = degraded ]; then
+      if ! run caveman doctor "$agent" --fix; then
+        warn "$label integration repair failed"
+        return 1
+      fi
+      diagnosis="$(caveman_diagnose "$agent")" || diagnosis=""
+    fi
+    if [ "${diagnosis%%$'\n'*}" != installed ]; then
+      warn "$label integration repair could not be verified"
+      return 1
+    fi
+    ok "$label integration repaired"
+  elif [ "$state" = installed ]; then
     skip "$label integration already installed"
-    return
-  fi
-  if run caveman enable "$agent"; then
+  elif run caveman enable "$agent"; then
+    diagnosis="$(caveman_diagnose "$agent")" || diagnosis="$(caveman_agent_state "$(caveman status 2>/dev/null)" "$agent")"
+    if [ "${diagnosis%%$'\n'*}" != installed ]; then
+      warn "$label integration install could not be verified"
+      return 1
+    fi
     ok "$label integration installed"
   else
     warn "$label integration failed"
+    return 1
+  fi
+  if [[ "$diagnosis" = *"/hooks"* ]]; then
+    warn "Open /hooks in Codex to review Caveman hook trust."
   fi
 }
 
@@ -219,21 +316,22 @@ setup_caveman() {
   local previous_version="" current_version
   have caveman && previous_version="$(caveman --version 2>/dev/null)"
   install_caveman
-  have caveman || { warn "caveman not on PATH after install — skipping rest"; return; }
+  have caveman || { warn "Caveman is missing from PATH after install."; return 1; }
   current_version="$(caveman --version 2>/dev/null)"
   if [ -n "$previous_version" ] && [ -n "$current_version" ] &&
      [ "$previous_version" != "$current_version" ] && port_listening 8787; then
     caveman_stop_proxy && caveman_start_proxy || return 1
   fi
 
-  local status_text
+  local status_text failed=0
   status_text="$(caveman status 2>/dev/null)"
-  have claude && caveman_ensure_agent "$status_text" claude "Claude Code"
-  have codex && caveman_ensure_agent "$status_text" codex "Codex"
+  if have claude; then caveman_ensure_agent "$status_text" claude "Claude Code" || failed=1; fi
+  if have codex; then caveman_ensure_agent "$status_text" codex "Codex" || failed=1; fi
 
   if caveman_listener_owned; then
     ok "proxy already running on :8787"
   else
     skip "proxy startup checked at end of ATS sync"
   fi
+  return "$failed"
 }

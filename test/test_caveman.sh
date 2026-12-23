@@ -102,4 +102,60 @@ assert_contains "direct: base URL removed, other env kept" "$flag_after" '"KEEP"
 check_fail "direct: first-party flag removed with the route" grep -q ASSUME_FIRST_PARTY "$flag_dir/settings.json"
 rm -rf "$flag_dir"
 
+codex_sync() (
+  local scenario="$1" calls="$HARNESS_CAVEMAN_HOME/calls" output
+  : > "$calls"
+  CAVEMAN_CODEX_HOOKS="$HARNESS_CAVEMAN_HOME/hooks.json"
+  cat > "$CAVEMAN_CODEX_HOOKS" <<'JSON'
+{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"'/old/bin/caveman' shrink-hook"}]},{"hooks":[{"command":"keep shrink-hook"}]}],"PostToolUseFailure":[{"hooks":[{"type":"command","command":"/home/.caveman/bin/caveman-proxy native-hook codex --adapter /old/native-hook-fast.js"}]},{"hooks":[{"command":"keep"}]}]}}
+JSON
+  caveman() {
+    echo "$*" >> "$calls"
+    case "$*" in
+      --version) echo '{"version":"5.1.0"}' ;;
+      "enable codex") [[ "$scenario" = fresh* ]] ;;
+      "doctor codex")
+        if [[ "$scenario" = fresh* ]] && ! grep -q "enable codex" "$calls"; then
+          echo '{"state":"available"}'
+          return 1
+        fi
+        if [ "$scenario" = healthy ] || [ "$scenario" = fresh ] || { [ "$scenario" = migrate ] && ! grep -q caveman-proxy "$CAVEMAN_CODEX_HOOKS"; } ||
+           { [ "$scenario" = repair ] && grep -q -- --fix "$calls"; }; then
+          echo '{"state":"installed","trust":"not trusted yet · open /hooks in Codex"}'
+        else
+          echo '{"state":"degraded"}'
+          return 1
+        fi ;;
+      "doctor codex --fix") [ "$scenario" != refused ] ;;
+      *) return 1 ;;
+    esac
+  }
+  output="$(caveman_ensure_agent '  on output wired degraded' codex Codex)"
+  local result=$?
+  case "$scenario" in
+    refused|stuck) [ "$result" = 1 ] && grep -q -- --fix "$calls"; return ;;
+    fresh_bad) [ "$result" = 1 ] && grep -q "enable codex" "$calls"; return ;;
+  esac
+  [ "$result" = 0 ] || return 1
+  [[ "$output" = *"/hooks"* ]] || return 1
+  case "$scenario" in
+    healthy) [ "$(cat "$calls")" = "doctor codex" ] ;;
+    migrate)
+      ! grep -q -- --fix "$calls" && python3 - "$CAVEMAN_CODEX_HOOKS" <<'PYTEST'
+import json, sys
+hooks = json.load(open(sys.argv[1]))["hooks"]
+assert [entry["hooks"][0]["command"] for groups in hooks.values() for entry in groups] == ["keep shrink-hook", "keep"]
+PYTEST
+      ;;
+    repair) grep -q -- --fix "$calls" ;;
+  esac
+)
+check "Codex enables an available integration" codex_sync fresh
+check "Codex reports a degraded installation after enable" codex_sync fresh_bad
+check "Codex skips a healthy install and reports hook trust" codex_sync healthy
+check "Codex removes only obsolete Caveman hooks before repair" codex_sync migrate
+check "Codex checks the state after repair" codex_sync repair
+check "Codex rejects a repair that leaves degraded state" codex_sync stuck
+check "Codex reports a refused repair" codex_sync refused
+
 report

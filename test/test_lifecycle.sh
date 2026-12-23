@@ -91,7 +91,11 @@ full_sync_start() (
   python3() { order="${order}W"; }
   proxy_resume() { order="${order}R"; }
   setup_rtk() { :; }
-  setup_caveman() { order="${order}C"; }
+  setup_xcsift() { :; }
+  setup_search_tools() { :; }
+  setup_grepai() { :; }
+  grepai_disabled() { return 1; }
+  setup_caveman() { order="${order}C"; return "${setup_result:-0}"; }
   setup_ponytail() { :; }
   setup_evolver() { :; }
   setup_claude_mem() { :; }
@@ -101,11 +105,12 @@ full_sync_start() (
   setup_serena() { order="${order}N"; }
   setup_obsidian() { order="${order}O"; }
   obsidian_enabled() { return 1; }
-  bash() { [ "$*" = '/fixture/proxy-chain.sh start' ] || return 99; order="${order}S"; return "$result"; }
+  bash() { [ "$*" = '/fixture/proxy-chain.sh start' ] || return 99; order="${order}S"; return "${proxy_result:-$result}"; }
   main "$@" >/dev/null
   status=$?
   [ "$status" = "$result" ] && [ "$order" = "$expected" ] || { echo "$order"; return 1; }
 )
+setup_result=1 proxy_result=0 check 'integration failure survives proxy startup' full_sync_start 1 "RC7NO[full]S"
 check 'full sync starts the proxy after setup' full_sync_start 0 "RC7NO[full]S"
 check 'full sync propagates proxy startup failure' full_sync_start 1 "RC7NO[full]S"
 check 'no-wrap skips Caveman setup and stops it' full_sync_start 0 "R7NO[direct]cS" --no-wrap

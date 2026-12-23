@@ -4,7 +4,7 @@
 
 c_reset=$'\033[0m'; c_bold=$'\033[1m'; c_green=$'\033[32m'; c_yellow=$'\033[33m'
 c_red=$'\033[31m'; c_blue=$'\033[34m'
-ATS_VERSION=1.12.1
+ATS_VERSION=1.12.2
 
 section() { printf '\n%s== %s ==%s\n' "$c_bold$c_blue" "$1" "$c_reset"; }
 ok()      { printf '  %s✔%s %s\n' "$c_green" "$c_reset" "$1"; }
@@ -123,11 +123,28 @@ already_added_error() {
   printf '%s' "$1" | grep -qi 'already added'
 }
 
-# Refresh this checkout before loading integrations. Return 2 after an update
-# so the caller can restart with the newly fetched script and libraries.
+# Only the script that starts the integrations prints its version.
 ats_check_update() {
-  local dir="$1" root upstream remote branch behind
+  local message result=0
+  if [ -n "${ATS_UPDATED_FROM:-}" ]; then
+    section "ats v$ATS_VERSION"
+    ok "updated from $ATS_UPDATED_FROM"
+    unset ATS_UPDATED_FROM
+    return 0
+  fi
+  message="$(ats_refresh_checkout "$1")" || result=$?
+  if [ "$result" -eq 2 ]; then
+    export ATS_UPDATED_FROM="$message"
+    return 2
+  fi
   section "ats v$ATS_VERSION"
+  if [ -n "$message" ]; then printf '%s\n' "$message"; fi
+  return "$result"
+}
+
+# After a fast-forward, return 2 and pass the upstream name to the new script.
+ats_refresh_checkout() {
+  local dir="$1" root upstream remote branch behind
   have git || return 0
   dir="$(cd -P "$dir" && pwd)" || return 0
   root="$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" || return 0
@@ -153,7 +170,7 @@ ats_check_update() {
     return 0
   fi
   if git -C "$dir" merge --ff-only --quiet "$upstream"; then
-    ok "updated from $upstream"
+    printf '%s\n' "$upstream"
     return 2
   fi
   warn "update failed; continuing with local version"

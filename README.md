@@ -20,6 +20,10 @@ Rerun ATS to check installed tools, apply updates, and refresh agent integration
 
 Requests follow `agent → caveman (:8787) → provider`. ATS points Claude's `ANTHROPIC_BASE_URL` at `http://127.0.0.1:8787/w/claude` and Codex's `model_providers.caveman.base_url` at `http://127.0.0.1:8787/chatgpt`. These are Caveman's own routes, so `caveman enable` and `caveman doctor` keep working. ATS replaces any older `/compat/headroom` URL with the native route.
 
+ATS checks each Caveman integration with `caveman doctor`. For Caveman 5.1, ATS removes obsolete Codex entries for `shrink-hook` and `PostToolUseFailure`. If the integration stays degraded, ATS requests a repair with `caveman doctor <agent> --fix`. ATS checks the result and returns an error if the repair fails.
+
+If Codex requires hook approval, open `/hooks` in Codex. Review the Caveman commands before you approve them. ATS does not change hook trust.
+
 Claude Code allows Remote Control only for `api.anthropic.com`. To use it, run `ats --no-wrap`. That removes the Claude route and the first-party flag that Caveman wrote with it, so `caveman doctor` reports Claude as degraded until a plain `ats` restores them. Restart open Claude sessions after each switch.
 
 ## Install
